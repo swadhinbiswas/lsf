@@ -47,6 +47,34 @@ pub const CHAR_DEV_ICON: IconEntry = IconEntry::new("\u{e601}", "1;33"); //
 pub fn build_icon_map() -> HashMap<&'static str, IconEntry> {
     let mut m = HashMap::with_capacity(256);
 
+    // ── User & Special Directories (exact name match) ──────────────────
+    m.insert("desktop", IconEntry::new("\u{f108}", "34"));
+    m.insert("documents", IconEntry::new("\u{f02d}", "34"));
+    m.insert("downloads", IconEntry::new("\u{f019}", "34"));
+    m.insert("music", IconEntry::new("\u{f001}", "34"));
+    m.insert("pictures", IconEntry::new("\u{f03e}", "34"));
+    m.insert("photos", IconEntry::new("\u{f03e}", "34"));
+    m.insert("videos", IconEntry::new("\u{f03d}", "34"));
+    m.insert("movies", IconEntry::new("\u{f008}", "34"));
+    m.insert("screenshots", IconEntry::new("\u{f03e}", "94"));
+    m.insert("public", IconEntry::new("\u{f0ac}", "34"));
+    m.insert("templates", IconEntry::new("\u{f15c}", "34"));
+    m.insert("projects", IconEntry::new("\u{f121}", "34"));
+    m.insert("code", IconEntry::new("\u{f121}", "96"));
+
+    m.insert(".config", IconEntry::new("\u{f013}", "90"));
+    m.insert(".cache", IconEntry::new("\u{f1c0}", "90"));
+    m.insert(".local", IconEntry::new("\u{f114}", "90"));
+    m.insert(".git", IconEntry::new("\u{e702}", "91"));
+    m.insert(".ssh", IconEntry::new("\u{f023}", "93"));
+    m.insert(".gnupg", IconEntry::new("\u{f084}", "93"));
+    m.insert(".vscode", IconEntry::new("\u{e70c}", "94"));
+    m.insert(".idea", IconEntry::new("\u{e7b5}", "94"));
+    m.insert("node_modules", IconEntry::new("\u{e718}", "90"));
+    m.insert("target", IconEntry::new("\u{e7a8}", "90"));
+    m.insert("dist", IconEntry::new("\u{f187}", "90"));
+    m.insert("build", IconEntry::new("\u{f853}", "90"));
+
     // ── Common Config Files (exact filename match, lowercase) ──────────
     m.insert(".gitignore", IconEntry::new("\u{e702}", "91"));
     m.insert(".gitconfig", IconEntry::new("\u{e702}", "91"));

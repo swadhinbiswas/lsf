@@ -14,10 +14,11 @@
 
 - 🚀 **Performance:** Native Rust implementation, matching GNU `ls` speed even with icons and colors.
 - 🎨 **Nerd Font Icons:** Rich set of icons for hundreds of file types and extensions.
-- 🌳 **Tree View:** Recursive tree visualization built-in via `--tree`.
-- 🌿 **Git Integration:** View file git status (staged, modified, etc.) with `--git`.
-- 🌈 **ANSI Colors:** Intelligent colorization for file types, permissions, and metadata.
-- ⚙️ **GNU Compatibility:** Supports standard flags: `-l`, `-a`, `-R`, `-h`, `-t`, `-S`, `-v`, and more.
+- 🌳 **Tree View:** Recursive tree visualization built-in via `--tree` (combine with `-l` for aligned metadata).
+- 🌿 **Git Integration:** Per-file status markers (`--git`) plus a branch summary (`main +2 ~1 !4`) in long listings.
+- 🌈 **Colors & LS_COLORS:** Intelligent colorization honoring your `LS_COLORS` database.
+- ⚙️ **GNU Compatibility:** Supports standard flags: `-l`, `-a`, `-R`, `-h`, `-t`, `-S`, `-v`, `-c`, `-u`, `-Q`, `-Z`, `--time-style`, `--block-size`, and more.
+- 🔗 **Hyperlinks:** Clickable filenames via OSC 8 with `--hyperlink`.
 - 📦 **Zero Dependencies:** Single static binary—no Bash or Python required for the Rust version.
 
 ---
@@ -61,9 +62,29 @@ Simply use `lsf` where you would use `ls`.
 lsf              # Grid view with icons
 lsf -la          # Long format, hidden files
 lsf --tree       # Recursive tree view
-lsf --git        # Show git status indicators
+lsf -l --tree    # Tree view with metadata columns
+lsf --git        # Show git status indicators + branch summary (-l)
 lsf --depth 2    # Limit tree/recursive depth
+lsf -l --header --time-style=long-iso   # Header row, ISO timestamps
+lsf -l --time-style=relative            # "3 days ago" timestamps
+lsf -Q           # Quote filenames
+lsf --hyperlink=always                  # Clickable OSC 8 filenames
+lsf -lc          # Sort/show by status change time
+lsf --total-size                        # Aggregate directory sizes (-l)
 ```
+
+### Configuration
+
+Create `~/.config/lsf/lsf.conf` to set default arguments, one per line:
+
+```ini
+# ~/.config/lsf/lsf.conf
+-l
+--header
+--time-style=long-iso
+```
+
+CLI flags always override the config file; use `--no-config` to bypass it entirely.
 
 ### Setting up the Alias
 Add this to your shell profile (`.bashrc`, `.zshrc`, or `.config/fish/config.fish`):

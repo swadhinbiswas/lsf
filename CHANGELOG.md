@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## [5.2.0] - 2026-08-23
+### Added
+- **Timestamps**: `-c` (status change time), `-u` (access time), `--time-style` (default, iso, long-iso, full-iso, relative, +FORMAT) and `--full-time`.
+- **Quoting**: `-Q`/`--quote-name`, `-N`/`--literal`, and `--quoting-style` (literal, shell, shell-always, c, escape). Nongraphic characters are C-escaped or replaced with `?`; `-b`/`--escape` now works.
+- **Hyperlinks**: `--hyperlink=auto|always|never` emits OSC 8 terminal hyperlinks.
+- **Long listing**: `--header` column titles, SELinux context column via `-Z`, aggregated directory sizes via `--total-size`, and a compact git branch summary line (e.g. `main +2 ~1 !4`) with `--git`.
+- **Sizes**: `--block-size` is now honored for `-s` block counts and long-format sizes.
+- **LS_COLORS**: the environment database is parsed (`di ln ex pi so bd cd mh su sg tw ow st` and `*.ext` patterns) to override built-in colors.
+- **Filtering**: `--ignore` and `--hide` accept comma-separated pattern lists.
+- **Config file**: `~/.config/lsf/lsf.conf` supplies default arguments (one per line, `#` comments); CLI flags always win; bypass with `--no-config`.
+- **Icons**: special icons for common user directories (Downloads, Documents, Pictures, `.git`, `node_modules`, …).
+- **Tree**: `--tree` combined with `-l` now renders aligned metadata columns per node.
+- **Safety**: symlink-cycle detection prevents infinite recursion in `-R`/`--tree` when dereferencing (`-L`).
+- **Tests**: 28 unit tests covering quoting, glob matching, version sort, status parsing, sizes, grid math, LS_COLORS, and time styles.
+
+### Fixed
+- `--group-directories-first` now keeps directories first when combined with `-r` (reverse applies within groups).
+- Grid view falls back to one entry per line when a single name exceeds the terminal width.
+- ANSI-stripping now understands OSC 8 hyperlink sequences so grid alignment stays correct.
+- Broken-pipe panics when piping `--help` into `head` are gone.
+- Tree view no longer descends through symlinked directories unless `-L` is given.
+
+### Changed
+- `-Z`/`--context`, `--block-size` and `-b` are no longer silent no-ops.
+- The `dirs` dependency is now used (config file discovery).
+
 ## [5.0.1] - 2026-02-15
 ### Fixed
 - **Security Vulnerabilities**:
