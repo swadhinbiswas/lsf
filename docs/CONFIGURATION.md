@@ -4,6 +4,13 @@ Learn how to customize **ls-f** icons, colors, and behavior to match your style.
 
 ---
 
+> **Note (v5.2.0):** The Rust binary now has its own native configuration:
+> `~/.config/lsf/lsf.conf` containing one default CLI argument per line
+> (`#` comments allowed). CLI flags always win; bypass with `--no-config`.
+> The rest of this document describes the legacy Bash-wrapper configuration.
+
+---
+
 ## 📁 Configuration File
 
 The configuration file is located at: `~/.config/lsf/lsf.conf`

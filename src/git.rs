@@ -106,11 +106,20 @@ pub struct GitRepo {
     /// Map from absolute file path to git status
     statuses: HashMap<PathBuf, GitStatus>,
     /// The root of the git repository (working tree)
-    #[allow(dead_code)]
     repo_root: PathBuf,
 }
 
 impl GitRepo {
+    /// The repository working-tree root.
+    pub fn root(&self) -> &Path {
+        &self.repo_root
+    }
+
+    /// All recorded statuses.
+    pub fn statuses(&self) -> impl Iterator<Item = &GitStatus> {
+        self.statuses.values()
+    }
+
     /// Get the git status for a specific file path.
     pub fn status_for(&self, path: &Path) -> GitStatus {
         // Try the canonical/absolute path first
@@ -304,4 +313,122 @@ pub fn load_git_status(dir: &Path) -> Option<GitRepo> {
         statuses,
         repo_root,
     })
+}
+
+/// Aggregated repository state shown alongside long listings with --git.
+#[derive(Debug, Clone)]
+pub struct RepoSummary {
+    pub branch: String,
+    pub staged: usize,
+    pub modified: usize,
+    pub untracked: usize,
+    pub conflicted: usize,
+}
+
+impl RepoSummary {
+    /// Compact eza-style string, e.g. `main +2 ~1 !4`.
+    pub fn compact(&self) -> String {
+        let mut parts = Vec::new();
+        if self.staged > 0 {
+            parts.push(format!("+{}", self.staged));
+        }
+        if self.modified > 0 {
+            parts.push(format!("~{}", self.modified));
+        }
+        if self.untracked > 0 {
+            parts.push(format!("!{}", self.untracked));
+        }
+        if self.conflicted > 0 {
+            parts.push(format!("U{}", self.conflicted));
+        }
+        if parts.is_empty() {
+            self.branch.clone()
+        } else {
+            format!("{} {}", self.branch, parts.join(" "))
+        }
+    }
+}
+
+/// Summarize branch and change counts for a repository.
+pub fn summarize(repo: &GitRepo) -> Option<RepoSummary> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .current_dir(repo.root())
+        .output()
+        .ok()?;
+
+    let branch_raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let branch = if branch_raw.is_empty() || branch_raw == "HEAD" {
+        "(detached)".to_string()
+    } else {
+        branch_raw
+    };
+
+    let mut summary = RepoSummary {
+        branch,
+        staged: 0,
+        modified: 0,
+        untracked: 0,
+        conflicted: 0,
+    };
+
+    // Re-count from the repo's own statuses; access via status_for-like scan.
+    summary.count_from(repo);
+    Some(summary)
+}
+
+impl RepoSummary {
+    fn count_from(&mut self, repo: &GitRepo) {
+        for status in repo.statuses() {
+            match status {
+                GitStatus::Staged | GitStatus::Renamed | GitStatus::Deleted => self.staged += 1,
+                GitStatus::Modified | GitStatus::StagedModified => self.modified += 1,
+                GitStatus::Untracked => self.untracked += 1,
+                GitStatus::Conflicted => self.conflicted += 1,
+                GitStatus::Ignored | GitStatus::Clean => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn porcelain_status_mapping() {
+        assert_eq!(parse_status(' ', 'M'), GitStatus::Modified);
+        assert_eq!(parse_status('M', ' '), GitStatus::Staged);
+        assert_eq!(parse_status('M', 'M'), GitStatus::StagedModified);
+        assert_eq!(parse_status('?', '?'), GitStatus::Untracked);
+        assert_eq!(parse_status('!', '!'), GitStatus::Ignored);
+        assert_eq!(parse_status('R', ' '), GitStatus::Renamed);
+        assert_eq!(parse_status('A', ' '), GitStatus::Staged);
+        assert_eq!(parse_status('D', ' '), GitStatus::Deleted);
+        assert_eq!(parse_status(' ', 'D'), GitStatus::Deleted);
+        assert_eq!(parse_status('U', ' '), GitStatus::Conflicted);
+        assert_eq!(parse_status('A', 'A'), GitStatus::Conflicted);
+        assert_eq!(parse_status(' ', ' '), GitStatus::Clean);
+    }
+
+    #[test]
+    fn summary_compact_format() {
+        let s = RepoSummary {
+            branch: "main".into(),
+            staged: 2,
+            modified: 1,
+            untracked: 4,
+            conflicted: 0,
+        };
+        assert_eq!(s.compact(), "main +2 ~1 !4");
+
+        let clean = RepoSummary {
+            branch: "dev".into(),
+            staged: 0,
+            modified: 0,
+            untracked: 0,
+            conflicted: 0,
+        };
+        assert_eq!(clean.compact(), "dev");
+    }
 }

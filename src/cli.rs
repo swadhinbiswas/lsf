@@ -1,5 +1,9 @@
 use clap::Parser;
 
+use crate::format::{
+    parse_block_size, parse_quoting_style, parse_time_style, QuotingStyle, TimeStyle,
+};
+
 #[derive(Parser, Debug, Clone)]
 #[command(
     name = "lsf",
@@ -138,9 +142,9 @@ pub struct Args {
     #[arg(short = 'w', long = "width")]
     pub term_width: Option<usize>,
 
-    /// Do not list entries matching shell PATTERN
-    #[arg(short = 'I', long = "ignore")]
-    pub ignore_pattern: Option<String>,
+    /// Do not list entries matching shell PATTERN (comma-separated list allowed)
+    #[arg(short = 'I', long = "ignore", value_delimiter = ',')]
+    pub ignore_pattern: Vec<String>,
 
     /// Do not list entries ending with ~
     #[arg(short = 'B', long = "ignore-backups")]
@@ -170,6 +174,70 @@ pub struct Args {
     #[arg(long = "git")]
     pub git: bool,
 
+    /// When to link filenames [auto, always, never]
+    #[arg(long = "hyperlink", default_value = "auto", hide_default_value = true)]
+    pub hyperlink: String,
+
+    /// Show aggregated directory sizes in long format
+    #[arg(long = "total-size")]
+    pub total_size: bool,
+
+    /// Enclose entry names in double quotes
+    #[arg(short = 'Q', long = "quote-name")]
+    pub quote_name: bool,
+
+    /// Print entry names without quoting
+    #[arg(short = 'N', long = "literal")]
+    pub literal: bool,
+
+    /// Quoting style for names [literal, shell, shell-always, c, escape]
+    #[arg(long = "quoting-style")]
+    pub quoting_style: Option<String>,
+
+    /// Use time of last access instead of last modification
+    #[arg(short = 'u')]
+    pub access_time: bool,
+
+    /// Use time of last status change instead of last modification
+    #[arg(short = 'c')]
+    pub change_time: bool,
+
+    /// Override time style [default, iso, long-iso, full-iso, relative, +FORMAT]
+    #[arg(long = "time-style")]
+    pub time_style: Option<String>,
+
+    /// Like -l with full-iso timestamps
+    #[arg(long = "full-time")]
+    pub full_time: bool,
+
+    /// Print a header row above the long listing
+    #[arg(long = "header")]
+    pub header: bool,
+
+    /// Scale sizes with this block size (e.g. 4K, 1M); affects -s and -l
+    #[arg(long = "block-size")]
+    pub block_size: Option<String>,
+
+    /// Print C-style escapes for nongraphic characters
+    #[arg(short = 'b', long = "escape")]
+    pub escape: bool,
+
+    /// Emit SELinux security context
+    #[arg(short = 'Z', long = "context")]
+    pub context: bool,
+
+    /// Do not sort; list entries in directory order (same as -U)
+    #[arg(short = 'f')]
+    pub no_sort_all: bool,
+
+    /// Hide entries matching pattern (overridden by -a or -A; comma-separated list allowed)
+    #[arg(long = "hide", value_delimiter = ',')]
+    pub hide_pattern: Vec<String>,
+
+    /// Ignore the configuration file
+    #[arg(long = "no-config", hide = true)]
+    pub no_config: bool,
+
     /// Print help information
     #[arg(long = "help")]
     pub help: bool,
@@ -177,26 +245,6 @@ pub struct Args {
     /// Print version information
     #[arg(short = 'V', long = "version")]
     pub print_version: bool,
-
-    /// Print C-style escapes for nongraphic characters
-    #[arg(short = 'b', long = "escape")]
-    pub escape: bool,
-
-    /// Do not sort; list entries in directory order (same as -U)
-    #[arg(short = 'f')]
-    pub no_sort_all: bool,
-
-    /// Emit SELinux / security context
-    #[arg(short = 'Z', long = "context")]
-    pub context: bool,
-
-    /// Show allocated blocks in -s with this scale
-    #[arg(long = "block-size")]
-    pub block_size: Option<String>,
-
-    /// Hide entries matching pattern (overridden by -a or -A)
-    #[arg(long = "hide")]
-    pub hide_pattern: Option<String>,
 }
 
 impl Args {
@@ -223,16 +271,51 @@ impl Args {
         match self.color.as_str() {
             "always" | "yes" | "force" => true,
             "never" | "no" | "none" => false,
-            _ => {
-                // "auto" - check if stdout is a tty
-                atty_check()
-            }
+            _ => atty_check(),
         }
     }
 
     /// Whether sorting is disabled
     pub fn no_sort(&self) -> bool {
         self.unsorted || self.no_sort_all
+    }
+
+    /// Resolved time style (honors --full-time)
+    pub fn time_style_resolved(&self) -> TimeStyle {
+        if self.full_time {
+            return TimeStyle::FullIso;
+        }
+        match &self.time_style {
+            Some(s) => parse_time_style(s).unwrap_or(TimeStyle::Default),
+            None => TimeStyle::Default,
+        }
+    }
+
+    /// Resolved quoting style
+    pub fn quoting(&self) -> QuotingStyle {
+        if let Some(style) = &self.quoting_style {
+            if let Some(qs) = parse_quoting_style(style) {
+                return qs;
+            }
+        }
+        if self.quote_name {
+            return QuotingStyle::C;
+        }
+        QuotingStyle::Literal
+    }
+
+    /// Whether to emit OSC 8 hyperlinks
+    pub fn hyperlink_enabled(&self) -> bool {
+        match self.hyperlink.as_str() {
+            "always" | "yes" | "force" => true,
+            "never" | "no" | "none" => false,
+            _ => atty_check(),
+        }
+    }
+
+    /// Parsed --block-size in bytes
+    pub fn block_size_bytes(&self) -> Option<u64> {
+        self.block_size.as_deref().and_then(parse_block_size)
     }
 }
 

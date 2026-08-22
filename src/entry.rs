@@ -1,11 +1,22 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::cli::Args;
 use crate::git::{self, GitRepo, GitStatus};
+
+/// Which timestamp a listing should display/sort by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeKind {
+    Modified,
+    Accessed,
+    Changed,
+}
+
+/// (device, inode) pair used to detect symlink loops.
+pub type VisitedSet = HashSet<(u64, u64)>;
 
 /// Represents a single file/directory entry with all metadata needed for display.
 #[derive(Debug, Clone)]
@@ -25,12 +36,14 @@ pub struct FileEntry {
     pub modified: Option<SystemTime>,
     pub accessed: Option<SystemTime>,
     pub created: Option<SystemTime>,
+    pub changed: Option<SystemTime>,
     pub mode: u32,
     pub nlink: u64,
     pub uid: u32,
     pub gid: u32,
     pub blocks: u64,
     pub inode: u64,
+    pub dev: u64,
     pub symlink_target: Option<String>,
     pub extension: String,
     pub git_status: Option<GitStatus>,
@@ -90,16 +103,27 @@ impl FileEntry {
             modified: meta.modified().ok(),
             accessed: meta.accessed().ok(),
             created: meta.created().ok(),
+            changed: system_time_from_secs(meta.ctime()),
             mode: meta.mode(),
             nlink: meta.nlink(),
             uid: meta.uid(),
             gid: meta.gid(),
             blocks: meta.blocks(),
             inode: meta.ino(),
+            dev: meta.dev(),
             symlink_target,
             extension,
             git_status: None,
         })
+    }
+
+    /// The timestamp selected for display/sorting.
+    pub fn time_of(&self, kind: TimeKind) -> Option<SystemTime> {
+        match kind {
+            TimeKind::Modified => self.modified,
+            TimeKind::Accessed => self.accessed,
+            TimeKind::Changed => self.changed,
+        }
     }
 
     /// Create synthetic . and .. entries for a directory
@@ -120,6 +144,26 @@ impl FileEntry {
         }
 
         entries
+    }
+}
+
+fn system_time_from_secs(secs: i64) -> Option<SystemTime> {
+    if secs < 0 {
+        return None;
+    }
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(secs as u64))
+}
+
+impl Args {
+    /// The selected timestamp kind (-c wins over -u).
+    pub fn time_kind(&self) -> TimeKind {
+        if self.change_time {
+            TimeKind::Changed
+        } else if self.access_time {
+            TimeKind::Accessed
+        } else {
+            TimeKind::Modified
+        }
     }
 }
 
@@ -153,20 +197,23 @@ pub fn read_directory(dir: &Path, args: &Args) -> std::io::Result<Vec<FileEntry>
             continue;
         }
 
-        // Skip files matching ignore pattern
-        if let Some(ref pattern) = args.ignore_pattern {
-            if matches_glob_simple(&name, pattern) {
-                continue;
-            }
+        // Skip files matching ignore patterns
+        if args
+            .ignore_pattern
+            .iter()
+            .any(|pattern| matches_glob_simple(&name, pattern))
+        {
+            continue;
         }
 
-        // Skip files matching hide pattern (unless -a or -A)
-        if !args.show_hidden() {
-            if let Some(ref pattern) = args.hide_pattern {
-                if matches_glob_simple(&name, pattern) {
-                    continue;
-                }
-            }
+        // Skip files matching hide patterns (unless -a or -A)
+        if !args.show_hidden()
+            && args
+                .hide_pattern
+                .iter()
+                .any(|pattern| matches_glob_simple(&name, pattern))
+        {
+            continue;
         }
 
         let path = entry.path();
@@ -189,12 +236,14 @@ pub fn read_directory(dir: &Path, args: &Args) -> std::io::Result<Vec<FileEntry>
                     modified: None,
                     accessed: None,
                     created: None,
+                    changed: None,
                     mode: 0,
                     nlink: 0,
                     uid: 0,
                     gid: 0,
                     blocks: 0,
                     inode: 0,
+                    dev: 0,
                     symlink_target: None,
                     extension: String::new(),
                     git_status: None,
@@ -221,43 +270,67 @@ pub fn load_git_for_dir(dir: &Path, show_git: bool) -> Option<GitRepo> {
     }
     git::load_git_status(dir)
 }
+
 pub fn sort_entries(entries: &mut [FileEntry], args: &Args) {
     if args.no_sort() {
         return;
     }
 
+    let rev = args.reverse;
+    let ord = |o: std::cmp::Ordering| if rev { o.reverse() } else { o };
+
     // Determine the primary sort
     if args.sort_size {
-        entries.sort_by(|a, b| b.size.cmp(&a.size));
+        entries.sort_by(|a, b| ord(b.size.cmp(&a.size)));
     } else if args.sort_time {
         entries.sort_by(|a, b| {
-            let ta = a.modified.unwrap_or(SystemTime::UNIX_EPOCH);
-            let tb = b.modified.unwrap_or(SystemTime::UNIX_EPOCH);
-            tb.cmp(&ta)
+            let ta = a
+                .time_of(args.time_kind())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            let tb = b
+                .time_of(args.time_kind())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            ord(tb.cmp(&ta))
         });
     } else if args.sort_extension {
         entries.sort_by(|a, b| {
             let ea = a.extension.to_lowercase();
             let eb = b.extension.to_lowercase();
-            ea.cmp(&eb)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            ord(ea
+                .cmp(&eb)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())))
         });
     } else if args.version_sort {
-        entries.sort_by(|a, b| version_compare(&a.name, &b.name));
+        entries.sort_by(|a, b| ord(version_compare(&a.name, &b.name)));
     } else {
-        // Default: alphabetical (case-insensitive)
-        entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        entries.sort_by(|a, b| ord(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     }
 
-    // Group directories first if requested
+    // Group directories first; stable so it preserves the primary order within groups.
     if args.group_directories_first {
-        entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir));
+        entries.sort_by_key(|b| std::cmp::Reverse(b.is_dir));
     }
+}
 
-    // Reverse if requested
-    if args.reverse {
-        entries.reverse();
+/// Recursive byte total for a directory tree (symlinks are not followed).
+pub fn dir_size(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_dir() {
+            if let Ok(rd) = fs::read_dir(&p) {
+                for e in rd.flatten() {
+                    stack.push(e.path());
+                }
+            }
+        } else {
+            total = total.saturating_add(meta.len());
+        }
     }
+    total
 }
 
 /// Simple glob matching (supports * and ? wildcards)
@@ -410,4 +483,51 @@ pub fn get_groupname(gid: u32, cache: &mut HashMap<u32, String>) -> String {
         .unwrap_or_else(|| gid.to_string());
     cache.insert(gid, name.clone());
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser as _;
+
+    #[test]
+    fn glob_star_and_question() {
+        assert!(matches_glob_simple("foo.txt", "*"));
+        assert!(matches_glob_simple("foo.txt", "*.txt"));
+        assert!(matches_glob_simple("foo.txt", "f*"));
+        assert!(matches_glob_simple("foo.txt", "f?o.txt"));
+        assert!(!matches_glob_simple("foo.txt", "b*"));
+        assert!(!matches_glob_simple("fo.txt", "f?o.txt"));
+        assert!(matches_glob_simple("", "*"));
+        assert!(matches_glob_simple("a.tar.gz", "*.tar.gz"));
+    }
+
+    #[test]
+    fn version_numbers_sort_naturally() {
+        assert_eq!(version_compare("file2", "file10"), std::cmp::Ordering::Less);
+        assert_eq!(
+            version_compare("v1.9.0", "v1.10.0"),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(version_compare("abc", "abd"), std::cmp::Ordering::Less);
+        assert_eq!(version_compare("same", "same"), std::cmp::Ordering::Equal);
+        // Case-insensitive primary, original case as tiebreak
+        assert_eq!(version_compare("B", "a"), std::cmp::Ordering::Greater);
+    }
+
+    fn make_args() -> Args {
+        Args::parse_from(["lsf"])
+    }
+
+    #[test]
+    fn time_kind_selection() {
+        let a = make_args();
+        assert_eq!(a.time_kind(), TimeKind::Modified);
+        let a = Args::parse_from(["lsf", "-u"]);
+        assert_eq!(a.time_kind(), TimeKind::Accessed);
+        let a = Args::parse_from(["lsf", "-c"]);
+        assert_eq!(a.time_kind(), TimeKind::Changed);
+        let a = Args::parse_from(["lsf", "-c", "-u"]);
+        assert_eq!(a.time_kind(), TimeKind::Changed);
+    }
 }

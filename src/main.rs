@@ -1,82 +1,45 @@
 mod cli;
+mod colors;
+mod config;
 mod entry;
 mod format;
 mod git;
 mod grid;
 mod icons;
 mod output;
+mod selinux;
 
-use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::io::{self, Write};
 use std::process;
 
 use clap::Parser;
 
-fn main() {
-    let args = cli::Args::parse();
+use cli::Args;
 
-    // Handle custom help/version flags
+fn main() {
+    let args = load_args();
+
     if args.help {
         use clap::CommandFactory;
-        let mut cmd = cli::Args::command();
-        cmd.print_help().ok();
-        println!();
+        let mut cmd = Args::command();
+        let _ = cmd.print_help();
+        let _ = io::stdout().flush();
         return;
     }
     if args.print_version {
         println!("lsf {}", env!("CARGO_PKG_VERSION"));
+        let _ = io::stdout().flush();
         return;
     }
 
     // Handle tree mode separately
     if args.tree {
-        let stdout = io::stdout();
-        let mut out = BufWriter::new(stdout.lock());
-        let icon_map = if args.no_icons {
-            std::collections::HashMap::new()
-        } else {
-            icons::build_icon_map()
-        };
-        let use_color = args.use_color();
-        let show_icons = !args.no_icons;
-
-        for path_str in &args.paths {
-            let path = Path::new(path_str);
-            if !path.exists() {
-                eprintln!(
-                    "lsf: cannot access '{}': No such file or directory",
-                    path_str
-                );
-                continue;
+        if let Err(e) = output::run_tree(&args) {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                process::exit(0);
             }
-
-            // Load git status for tree view
-            let git_repo = if args.git {
-                git::load_git_status(path)
-            } else {
-                None
-            };
-
-            if let Err(e) = output::print_tree(
-                &mut out,
-                path,
-                &args,
-                &icon_map,
-                use_color,
-                show_icons,
-                "",
-                true,
-                0,
-                git_repo.as_ref(),
-            ) {
-                eprintln!("lsf: {}: {}", path_str, e);
-            }
-        }
-
-        if let Err(e) = out.flush() {
-            if e.kind() != io::ErrorKind::BrokenPipe {
-                eprintln!("lsf: write error: {}", e);
-            }
+            eprintln!("lsf: {}", e);
+            process::exit(1);
         }
         return;
     }
@@ -84,10 +47,24 @@ fn main() {
     // Normal listing
     if let Err(e) = output::run(&args) {
         if e.kind() == io::ErrorKind::BrokenPipe {
-            // Silently exit on broken pipe (e.g., piping to `head`)
             process::exit(0);
         }
         eprintln!("lsf: {}", e);
         process::exit(1);
     }
+}
+
+/// Merge default args from the config file with the real command line.
+/// The config file's arguments are prepended, so explicit CLI flags win.
+fn load_args() -> Args {
+    let mut argv: Vec<String> = vec!["lsf".to_string()];
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    let no_config = cli_args.iter().any(|a| a == "--no-config");
+
+    if !no_config {
+        argv.extend(config::default_args());
+    }
+    argv.extend(cli_args);
+
+    Args::parse_from(argv)
 }
