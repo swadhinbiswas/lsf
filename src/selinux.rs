@@ -1,10 +1,11 @@
-use std::ffi::CString;
 use std::path::Path;
 
 /// Read the SELinux security context of a path via `security.selinux` xattr.
 /// Returns "?" when unavailable (non-Linux, no SELinux, or error), like GNU ls.
 #[cfg(target_os = "linux")]
 pub fn getfilecon(path: &Path) -> String {
+    use std::ffi::CString;
+
     let Ok(cpath) = CString::new(path.as_os_str().as_encoded_bytes()) else {
         return "?".to_string();
     };
